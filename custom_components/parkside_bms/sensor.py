@@ -13,6 +13,7 @@ from homeassistant.components.sensor import (
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import (
     PERCENTAGE,
+    SIGNAL_STRENGTH_DECIBELS_MILLIWATT,
     EntityCategory,
     UnitOfElectricCurrent,
     UnitOfElectricPotential,
@@ -296,6 +297,24 @@ SENSORS: tuple[ParksideSensorDescription, ...] = (
             if DP_FAULT_BITMAP in c.data
             else None
         ),
+    ),
+    ParksideSensorDescription(
+        key="ble_rssi",
+        name="Bluetooth Signal",
+        device_class=SensorDeviceClass.SIGNAL_STRENGTH,
+        native_unit_of_measurement=SIGNAL_STRENGTH_DECIBELS_MILLIWATT,
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=lambda c: c.last_rssi,
+        attrs_fn=lambda c: {
+            k: v
+            for k, v in (
+                ("scanner", c.ble_source),
+                ("address", c.address),
+                ("connection_mode", c.connection_mode),
+            )
+            if v
+        },
     ),
 )
 

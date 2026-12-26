@@ -18,13 +18,18 @@ from homeassistant.helpers import selector
 
 from .const import (
     CONF_ADDRESS,
+    CONF_CONNECTION_MODE,
     CONF_DEVICE_ID,
     CONF_LOCAL_KEY,
     CONF_POLL_INTERVAL,
     CONF_PRODUCT_ID,
     CONF_USER_CODE,
     CONF_UUID,
+    CONNECTION_MODE_MANUAL,
+    CONNECTION_MODE_PERSISTENT,
+    CONNECTION_MODE_SMART,
     DATA_TUYA_CACHE,
+    DEFAULT_CONNECTION_MODE,
     DEFAULT_POLL_INTERVAL,
     DOMAIN,
     KNOWN_PRODUCT_IDS,
@@ -879,8 +884,34 @@ class ParksideBmsOptionsFlow(config_entries.OptionsFlow):
             CONF_POLL_INTERVAL,
             self.config_entry.data.get(CONF_POLL_INTERVAL, DEFAULT_POLL_INTERVAL),
         )
+        current_mode = self.config_entry.options.get(
+            CONF_CONNECTION_MODE,
+            self.config_entry.data.get(CONF_CONNECTION_MODE, DEFAULT_CONNECTION_MODE),
+        )
+        mode_options = [
+            selector.SelectOptionDict(
+                value=CONNECTION_MODE_SMART,
+                label="Smart auto-connect on wake (stay live while charging/balancing; disconnect when idle)",
+            ),
+            selector.SelectOptionDict(
+                value=CONNECTION_MODE_PERSISTENT,
+                label="Always stay connected while awake (like phone app — live updates, slightly higher standby draw)",
+            ),
+            selector.SelectOptionDict(
+                value=CONNECTION_MODE_MANUAL,
+                label="Manual Read Now / Poll Interval only (lowest standby draw)",
+            ),
+        ]
         schema = vol.Schema(
             {
+                vol.Required(
+                    CONF_CONNECTION_MODE, default=current_mode
+                ): selector.SelectSelector(
+                    selector.SelectSelectorConfig(
+                        options=mode_options,
+                        mode=selector.SelectSelectorMode.DROPDOWN,
+                    )
+                ),
                 vol.Required(CONF_POLL_INTERVAL, default=current_interval): vol.All(
                     vol.Coerce(int), vol.Range(min=0, max=86400)
                 ),

@@ -9,10 +9,21 @@ CONF_DEVICE_ID = "device_id"
 CONF_UUID = "uuid"
 CONF_LOCAL_KEY = "local_key"
 CONF_POLL_INTERVAL = "poll_interval"
+CONF_CONNECTION_MODE = "connection_mode"
 CONF_PRODUCT_ID = "product_id"
 CONF_USER_CODE = "user_code"
 
-DEFAULT_POLL_INTERVAL = 0  # 0 = on-demand via button / service only (lowest standby drain)
+DEFAULT_POLL_INTERVAL = 0  # 0 = event-driven / on-demand (lowest standby drain)
+
+# Connection modes
+CONNECTION_MODE_SMART = "smart"  # Auto-connect on wake; stay live while charging/balancing; disconnect when idle after full snapshot
+CONNECTION_MODE_PERSISTENT = "persistent"  # Stay connected like the phone app whenever battery is awake
+CONNECTION_MODE_MANUAL = "manual"  # Only connect on Read Now button or poll_interval
+DEFAULT_CONNECTION_MODE = CONNECTION_MODE_SMART
+
+# Cooldown between automatic idle snapshots in smart mode (seconds)
+SMART_IDLE_COOLDOWN_SECONDS = 90.0
+AUTO_RECONNECT_BACKOFF_SECONDS = 15.0
 
 # Tuya Device Sharing QR Login constants (same public client as HA Core Tuya integration)
 TUYA_CLIENT_ID = "HA_3y9q4ak7g4ephrvke"
@@ -65,6 +76,20 @@ DP_CELL_3 = 203
 DP_CELL_4 = 204
 DP_CELL_5 = 205
 DP_BALANCE_STATUS = 206
+
+# Core telemetry DPs we wait for before finishing a snapshot (ensures all 5 cells arrive)
+CORE_TELEMETRY_DPS: frozenset[int] = frozenset(
+    {
+        DP_PACK_VOLTAGE,
+        DP_BATTERY_PERCENTAGE,
+        DP_CELL_1,
+        DP_CELL_2,
+        DP_CELL_3,
+        DP_CELL_4,
+        DP_CELL_5,
+        DP_BALANCE_STATUS,
+    }
+)
 
 WORK_STATUS_MAP: dict[int, str] = {
     0: "charging",

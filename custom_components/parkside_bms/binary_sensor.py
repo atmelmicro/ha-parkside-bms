@@ -10,6 +10,7 @@ from homeassistant.components.binary_sensor import (
     BinarySensorEntityDescription,
 )
 from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
@@ -35,6 +36,13 @@ def _dp206_flag(key: str) -> Callable[[ParksideBmsCoordinator], bool | None]:
 
 
 BINARY_SENSORS: tuple[ParksideBinarySensorDescription, ...] = (
+    ParksideBinarySensorDescription(
+        key="ble_connected",
+        name="Bluetooth Connected",
+        device_class=BinarySensorDeviceClass.CONNECTIVITY,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=lambda c: c.is_ble_connected,
+    ),
     ParksideBinarySensorDescription(
         key="balancing_active",
         name="Balancing Active",

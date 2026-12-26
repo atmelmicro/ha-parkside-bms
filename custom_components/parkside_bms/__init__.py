@@ -9,10 +9,12 @@ from homeassistant.core import HomeAssistant
 
 from .const import (
     CONF_ADDRESS,
+    CONF_CONNECTION_MODE,
     CONF_DEVICE_ID,
     CONF_LOCAL_KEY,
     CONF_POLL_INTERVAL,
     CONF_UUID,
+    DEFAULT_CONNECTION_MODE,
     DEFAULT_POLL_INTERVAL,
     DOMAIN,
     PLATFORMS,
@@ -28,6 +30,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         CONF_POLL_INTERVAL,
         entry.data.get(CONF_POLL_INTERVAL, DEFAULT_POLL_INTERVAL),
     )
+    connection_mode = entry.options.get(
+        CONF_CONNECTION_MODE,
+        entry.data.get(CONF_CONNECTION_MODE, DEFAULT_CONNECTION_MODE),
+    )
 
     coordinator = ParksideBmsCoordinator(
         hass=hass,
@@ -38,17 +44,22 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         uuid=entry.data[CONF_UUID],
         local_key=entry.data[CONF_LOCAL_KEY],
         poll_interval=poll_interval,
+        connection_mode=connection_mode,
     )
 
     hass.data.setdefault(DOMAIN, {})[entry.entry_id] = coordinator
     entry.async_on_unload(entry.add_update_listener(_async_entry_updated))
 
+    # Load persisted cell readings and start passive BLE wake-up listener
+    await coordinator.async_start()
+
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
-    # Attempt a non-blocking initial read when periodic polling is enabled OR
-    # when the battery is currently awake and advertising (e.g. right after pairing).
-    ble_device, _ = coordinator.resolve_ble_device()
-    if poll_interval > 0 or ble_device is not None:
+    # In manual mode, still do a one-shot non-blocking initial read if battery
+    # happens to be awake right now (e.g. immediately after pairing).
+    if connection_mode == "manual" and (
+        poll_interval > 0 or coordinator.resolve_ble_device()[0] is not None
+    ):
         hass.async_create_task(_async_initial_refresh(coordinator))
 
     return True
@@ -76,10 +87,15 @@ async def _async_entry_updated(hass: HomeAssistant, entry: ConfigEntry) -> None:
             CONF_POLL_INTERVAL,
             entry.data.get(CONF_POLL_INTERVAL, DEFAULT_POLL_INTERVAL),
         )
+        new_mode = entry.options.get(
+            CONF_CONNECTION_MODE,
+            entry.data.get(CONF_CONNECTION_MODE, DEFAULT_CONNECTION_MODE),
+        )
         if (
             coordinator.address == entry.data.get(CONF_ADDRESS, "").strip().upper()
             and coordinator.device_name == entry.data.get(CONF_NAME)
             and coordinator.poll_interval == new_interval
+            and coordinator.connection_mode == new_mode
             and coordinator.client.device_id == entry.data.get(CONF_DEVICE_ID)
             and coordinator.client.uuid == entry.data.get(CONF_UUID)
             and coordinator.client.local_key == entry.data.get(CONF_LOCAL_KEY)
@@ -91,6 +107,11 @@ async def _async_entry_updated(hass: HomeAssistant, entry: ConfigEntry) -> None:
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Unload a config entry."""
+    coordinator: ParksideBmsCoordinator | None = hass.data.get(DOMAIN, {}).get(
+        entry.entry_id
+    )
+    if coordinator is not None:
+        await coordinator.async_stop()
     unload_ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if unload_ok:
         hass.data.get(DOMAIN, {}).pop(entry.entry_id, None)

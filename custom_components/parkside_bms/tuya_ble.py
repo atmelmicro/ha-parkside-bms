@@ -25,6 +25,7 @@ from bleak_retry_connector import (
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 
 from .const import (
+    CORE_TELEMETRY_DPS,
     TUYA_ADV_SERVICE_UUID,
     TUYA_MANUFACTURER_ID,
     TUYA_NOTIFY_CHAR_UUID,
@@ -33,6 +34,9 @@ from .const import (
 
 _LOGGER = logging.getLogger(__name__)
 
+# Serialize GATT connection setup across batteries sharing a single BLE proxy (e.g. Pico W)
+_GLOBAL_CONNECT_LOCK = asyncio.Lock()
+
 # Tuya BLE function codes
 FUN_SENDER_DEVICE_INFO = 0x0000
 FUN_SENDER_PAIR = 0x0001
@@ -40,6 +44,8 @@ FUN_SENDER_DPS = 0x0002
 FUN_SENDER_DEVICE_STATUS = 0x0003
 FUN_RECEIVE_DP = 0x8001
 FUN_RECEIVE_TIME_DP = 0x8003
+FUN_RECEIVE_SIGN_DP = 0x8006
+FUN_RECEIVE_SIGN_TIME_DP = 0x8007
 FUN_RECEIVE_TIME1_REQ = 0x8011
 FUN_RECEIVE_TIME2_REQ = 0x8012
 
@@ -309,6 +315,20 @@ def encode_dp_value(dp_id: int, dp_type: int, value: Any) -> bytes:
     return bytes([dp_id, dp_type, len(raw)]) + raw
 
 
+def _skip_tuya_timestamp(payload: bytes, start_pos: int) -> int | None:
+    """Return byte offset immediately after a Tuya BLE timestamp header, or None."""
+    if start_pos >= len(payload):
+        return None
+    time_type = payload[start_pos]
+    if time_type == 0:
+        end_pos = start_pos + 1 + 13
+    elif time_type == 1:
+        end_pos = start_pos + 1 + 4
+    else:
+        return None
+    return end_pos if end_pos <= len(payload) else None
+
+
 def parse_dps(data: bytes) -> dict[int, Any]:
     """Parse one or more Tuya BLE DP records from a decrypted payload."""
     parsed: dict[int, Any] = {}
@@ -338,7 +358,7 @@ def parse_dps(data: bytes) -> dict[int, Any]:
 
 
 class ParksideTuyaBleClient:
-    """Short-lived connect-read-disconnect Tuya BLE v3 client."""
+    """Tuya BLE v3 client supporting both complete snapshots and live streaming."""
 
     def __init__(self, device_id: str, uuid: str, local_key: str) -> None:
         self.device_id = device_id
@@ -358,47 +378,49 @@ class ParksideTuyaBleClient:
     ) -> BleakClientWithServiceCache:
         """Connect via bleak-retry-connector and enable notifications.
 
-        Retries once without service cache if a stale cached GATT table causes
-        characteristic lookup to fail (common after ESPHome proxy restarts).
+        Serialized via _GLOBAL_CONNECT_LOCK so multiple batteries sharing one
+        ESPHome Bluetooth Proxy (e.g. Raspberry Pi Pico W) don't collide during
+        GATT connection setup.
         """
         last_err: Exception | None = None
-        for use_cache in (True, False):
-            client: BleakClientWithServiceCache | None = None
-            try:
-                client = await establish_connection(
-                    BleakClientWithServiceCache,
-                    ble_device,
-                    ble_device.name or ble_device.address,
-                    disconnected_callback=on_disconnect,
-                    use_services_cache=use_cache,
-                    ble_device_callback=ble_device_callback,
-                    max_attempts=3,
-                )
-                await client.start_notify(TUYA_NOTIFY_CHAR_UUID, on_notify)
-                return client
-            except BleakCharacteristicNotFoundError as err:
-                last_err = err
-                _LOGGER.debug(
-                    "GATT characteristic not found with use_services_cache=%s; retrying",
-                    use_cache,
-                )
-                if client is not None:
-                    try:
-                        await client.disconnect()
-                    except Exception:  # noqa: BLE001
-                        pass
-                if not use_cache:
-                    break
-            except (BleakNotFoundError, BleakError, TimeoutError) as err:
-                if client is not None:
-                    try:
-                        await client.disconnect()
-                    except Exception:  # noqa: BLE001
-                        pass
-                raise TuyaBleConnectionError(
-                    f"Could not connect to {ble_device.address}: {err or type(err).__name__} "
-                    "(verify battery is awake, ESPHome proxy has 'active: true', and phone Tuya app is closed)"
-                ) from err
+        async with _GLOBAL_CONNECT_LOCK:
+            for use_cache in (True, False):
+                client: BleakClientWithServiceCache | None = None
+                try:
+                    client = await establish_connection(
+                        BleakClientWithServiceCache,
+                        ble_device,
+                        ble_device.name or ble_device.address,
+                        disconnected_callback=on_disconnect,
+                        use_services_cache=use_cache,
+                        ble_device_callback=ble_device_callback,
+                        max_attempts=3,
+                    )
+                    await client.start_notify(TUYA_NOTIFY_CHAR_UUID, on_notify)
+                    return client
+                except BleakCharacteristicNotFoundError as err:
+                    last_err = err
+                    _LOGGER.debug(
+                        "GATT characteristic not found with use_services_cache=%s; retrying",
+                        use_cache,
+                    )
+                    if client is not None:
+                        try:
+                            await client.disconnect()
+                        except Exception:  # noqa: BLE001
+                            pass
+                    if not use_cache:
+                        break
+                except (BleakNotFoundError, BleakError, TimeoutError) as err:
+                    if client is not None:
+                        try:
+                            await client.disconnect()
+                        except Exception:  # noqa: BLE001
+                            pass
+                    raise TuyaBleConnectionError(
+                        f"Could not connect to {ble_device.address}: {err or type(err).__name__} "
+                        "(verify battery is awake, ESPHome proxy has 'active: true', and phone Tuya app is closed)"
+                    ) from err
 
         raise TuyaBleConnectionError(
             f"Connected to {ble_device.address} but Tuya GATT service (0x1910/0x2B10) was not found: {last_err}"
@@ -408,15 +430,22 @@ class ParksideTuyaBleClient:
         self,
         ble_device: BLEDevice,
         write_dp: tuple[int, int, Any] | None = None,
-        listen_timeout: float = 12.0,
+        listen_timeout: float = 24.0,
         idle_cutoff: float = 3.0,
         handshake_only: bool = False,
         ble_device_callback: Callable[[], BLEDevice] | None = None,
+        on_dps: Callable[[dict[int, Any]], None] | None = None,
+        on_connected: Callable[[bool], None] | None = None,
+        keep_alive: Callable[[dict[int, Any]], bool] | None = None,
+        command_queue: asyncio.Queue[tuple[int, bytes, asyncio.Future[None] | None]]
+        | None = None,
+        stop_event: asyncio.Event | None = None,
     ) -> dict[int, Any]:
         session_key: bytes | None = None
         seq = 1
         rx_buf = bytearray()
         rx_expected = 0
+        rx_next_pkt_num = 0
         got_info = asyncio.Event()
         got_pair = asyncio.Event()
         got_write_ack = asyncio.Event()
@@ -426,6 +455,12 @@ class ParksideTuyaBleClient:
         dps: dict[int, Any] = {}
         last_rx = time.monotonic()
         ack_queue: asyncio.Queue[tuple[int, bytes, int]] = asyncio.Queue()
+        wakeup_event = asyncio.Event()
+        write_lock = asyncio.Lock()
+
+        def enqueue_ack(code: int, payload: bytes, r_seq: int) -> None:
+            ack_queue.put_nowait((code, payload, r_seq))
+            wakeup_event.set()
 
         def on_disconnect(_client: Any) -> None:
             disconnected_event.set()
@@ -448,8 +483,10 @@ class ParksideTuyaBleClient:
             t_auth = asyncio.create_task(auth_error_event.wait())
             t_disc = asyncio.create_task(disconnected_event.wait())
             tasks = {t_target, t_auth, t_disc}
+            if stop_event is not None:
+                tasks.add(asyncio.create_task(stop_event.wait()))
             try:
-                done, pending = await asyncio.wait(
+                done, _ = await asyncio.wait(
                     tasks, timeout=timeout, return_when=asyncio.FIRST_COMPLETED
                 )
             finally:
@@ -478,18 +515,18 @@ class ParksideTuyaBleClient:
             response_to: int = 0,
         ) -> None:
             nonlocal seq
-            this_seq = seq
-            seq += 1
-            chunks = pack_tuya_packet(
-                this_seq, code, data, key, sec_flag, response_to=response_to
-            )
-            for idx, chunk in enumerate(chunks):
-                if idx > 0:
-                    # Gentle pacing prevents Write-Without-Response drops on Pico W proxies
-                    await asyncio.sleep(0.02)
-                await client.write_gatt_char(
-                    TUYA_WRITE_CHAR_UUID, chunk, response=False
+            async with write_lock:
+                this_seq = seq
+                seq += 1
+                chunks = pack_tuya_packet(
+                    this_seq, code, data, key, sec_flag, response_to=response_to
                 )
+                for idx, chunk in enumerate(chunks):
+                    if idx > 0:
+                        await asyncio.sleep(0.02)
+                    await client.write_gatt_char(
+                        TUYA_WRITE_CHAR_UUID, chunk, response=False
+                    )
 
         def handle_frame(full: bytes) -> None:
             nonlocal session_key, last_rx, auth_error_msg
@@ -557,19 +594,64 @@ class ParksideTuyaBleClient:
                     got_pair.set()
             elif r_code == FUN_SENDER_DPS:
                 got_write_ack.set()
-            elif r_code in (FUN_RECEIVE_TIME1_REQ, FUN_RECEIVE_TIME2_REQ):
-                ts = str(int(time.time() * 1000)).encode("ascii") + struct.pack(">h", 0)
-                ack_queue.put_nowait((r_code, ts, r_seq))
-            elif r_code in (FUN_RECEIVE_DP, FUN_RECEIVE_TIME_DP):
-                ack_queue.put_nowait((r_code, b"", r_seq))
+            elif r_code == FUN_RECEIVE_TIME1_REQ:
+                tz = -int(time.timezone / 36)
+                ts = str(int(time.time() * 1000)).encode("ascii") + struct.pack(">h", tz)
+                enqueue_ack(r_code, ts, r_seq)
+            elif r_code == FUN_RECEIVE_TIME2_REQ:
+                t = time.localtime()
+                tz = -int(time.timezone / 36)
+                ts = struct.pack(
+                    ">BBBBBBBh",
+                    t.tm_year % 100,
+                    t.tm_mon,
+                    t.tm_mday,
+                    t.tm_hour,
+                    t.tm_min,
+                    t.tm_sec,
+                    t.tm_wday,
+                    tz,
+                )
+                enqueue_ack(r_code, ts, r_seq)
+            elif r_code == FUN_RECEIVE_DP:
+                enqueue_ack(r_code, b"", r_seq)
                 parsed = parse_dps(payload)
-                if not parsed and len(payload) > 4:
-                    parsed = parse_dps(payload[4:])
                 if parsed:
                     dps.update(parsed)
+                    if on_dps is not None:
+                        on_dps(parsed)
+            elif r_code == FUN_RECEIVE_TIME_DP:
+                enqueue_ack(r_code, b"", r_seq)
+                offset = _skip_tuya_timestamp(payload, 0)
+                parsed = parse_dps(payload[offset:]) if offset is not None else parse_dps(payload)
+                if parsed:
+                    dps.update(parsed)
+                    if on_dps is not None:
+                        on_dps(parsed)
+            elif r_code == FUN_RECEIVE_SIGN_DP and len(payload) >= 3:
+                dp_seq = int.from_bytes(payload[:2], "big")
+                flags = payload[2]
+                enqueue_ack(r_code, struct.pack(">HBB", dp_seq, flags, 0), r_seq)
+                parsed = parse_dps(payload[3:])
+                if not parsed:
+                    parsed = parse_dps(payload[2:])
+                if parsed:
+                    dps.update(parsed)
+                    if on_dps is not None:
+                        on_dps(parsed)
+            elif r_code == FUN_RECEIVE_SIGN_TIME_DP and len(payload) >= 4:
+                dp_seq = int.from_bytes(payload[:2], "big")
+                flags = payload[2]
+                enqueue_ack(r_code, struct.pack(">HBB", dp_seq, flags, 0), r_seq)
+                offset = _skip_tuya_timestamp(payload, 3)
+                parsed = parse_dps(payload[offset:]) if offset is not None else {}
+                if parsed:
+                    dps.update(parsed)
+                    if on_dps is not None:
+                        on_dps(parsed)
 
         def on_notify(_sender: Any, data: bytearray) -> None:
-            nonlocal rx_buf, rx_expected
+            nonlocal rx_buf, rx_expected, rx_next_pkt_num
             if not data:
                 return
             try:
@@ -578,22 +660,35 @@ class ParksideTuyaBleClient:
                 if pkt_num == 0:
                     rx_expected, pos = decode_varint(data, pos)
                     if pos >= len(data):
+                        rx_buf = bytearray()
+                        rx_expected = 0
+                        rx_next_pkt_num = 0
                         return
                     pos += 1  # protocol version nibble
                     rx_buf = bytearray()
-                elif rx_expected == 0:
-                    # Stray continuation fragment before header
+                    rx_next_pkt_num = 1
+                elif rx_expected == 0 or pkt_num != rx_next_pkt_num:
+                    # Dropped packet in a multi-chunk frame; reset cleanly so we
+                    # never corrupt the next incoming DP frame.
+                    rx_buf = bytearray()
+                    rx_expected = 0
+                    rx_next_pkt_num = 0
                     return
+                else:
+                    rx_next_pkt_num += 1
+
                 rx_buf.extend(data[pos:])
                 if rx_expected and len(rx_buf) >= rx_expected:
                     frame = bytes(rx_buf[:rx_expected])
                     rx_buf = bytearray()
                     rx_expected = 0
+                    rx_next_pkt_num = 0
                     handle_frame(frame)
             except Exception as err:  # noqa: BLE001
                 _LOGGER.debug("Ignoring malformed BLE notification: %s", err)
                 rx_buf = bytearray()
                 rx_expected = 0
+                rx_next_pkt_num = 0
 
         client = await self._connect_with_cache_fallback(
             ble_device,
@@ -601,6 +696,7 @@ class ParksideTuyaBleClient:
             on_notify=on_notify,
             ble_device_callback=ble_device_callback,
         )
+        connected_notified = False
         try:
             # Small breather so ESPHome proxy finishes CCCD notify setup cleanly
             await asyncio.sleep(0.1)
@@ -636,6 +732,10 @@ class ParksideTuyaBleClient:
             if handshake_only:
                 return {}
 
+            if on_connected is not None:
+                on_connected(True)
+                connected_notified = True
+
             if write_dp is not None:
                 dp_id, dp_type, value = write_dp
                 payload = encode_dp_value(dp_id, dp_type, value)
@@ -646,23 +746,96 @@ class ParksideTuyaBleClient:
             await send_cmd(client, FUN_SENDER_DEVICE_STATUS, b"", session_key, 0x05)
 
             start = time.monotonic()
-            while (
-                time.monotonic() - start < listen_timeout
-                and not disconnected_event.is_set()
+            retried_status = False
+            while not disconnected_event.is_set() and not (
+                stop_event is not None and stop_event.is_set()
             ):
-                try:
-                    code, data, r_seq = await asyncio.wait_for(
-                        ack_queue.get(), timeout=0.5
-                    )
-                    if not disconnected_event.is_set():
+                # Drain any pending protocol ACKs first
+                while not ack_queue.empty() and not disconnected_event.is_set():
+                    code, data, r_seq = ack_queue.get_nowait()
+                    try:
                         await send_cmd(
                             client, code, data, session_key, 0x05, response_to=r_seq
                         )
-                except asyncio.TimeoutError:
-                    if dps and (time.monotonic() - last_rx > idle_cutoff):
+                    except Exception as err:  # noqa: BLE001
+                        _LOGGER.debug("ACK send failed (%s): %s", ble_device.address, err)
+                        disconnected_event.set()
                         break
+
+                # Process any live commands (Identify / Safety Lock / Read Now)
+                if command_queue is not None:
+                    while not command_queue.empty() and not disconnected_event.is_set():
+                        cmd_code, cmd_payload, fut = command_queue.get_nowait()
+                        try:
+                            await send_cmd(
+                                client, cmd_code, cmd_payload, session_key, 0x05
+                            )
+                            if fut is not None and not fut.done():
+                                fut.set_result(None)
+                        except Exception as err:  # noqa: BLE001
+                            if fut is not None and not fut.done():
+                                fut.set_exception(err)
+                            disconnected_event.set()
+                            break
+
+                if disconnected_event.is_set():
+                    break
+
+                elapsed = time.monotonic() - start
+                has_all_core = CORE_TELEMETRY_DPS.issubset(dps.keys())
+
+                # If cells were dropped in the initial burst, ask for status again
+                # after 11s so a second telemetry cycle fills them in cleanly.
+                if not has_all_core and not retried_status and elapsed >= 11.0:
+                    retried_status = True
+                    _LOGGER.debug(
+                        "%s missing core DPs %s after %.1fs; requesting DEVICE_STATUS again",
+                        ble_device.address,
+                        sorted(CORE_TELEMETRY_DPS - dps.keys()),
+                        elapsed,
+                    )
+                    try:
+                        await send_cmd(
+                            client, FUN_SENDER_DEVICE_STATUS, b"", session_key, 0x05
+                        )
+                    except Exception:  # noqa: BLE001
+                        break
+
+                should_stay_alive = keep_alive(dps) if keep_alive is not None else False
+                if not should_stay_alive:
+                    # Finish early ONLY once we have all 5 cells + pack voltage + SoC + DP206
+                    if has_all_core and (time.monotonic() - last_rx > idle_cutoff):
+                        break
+                    if elapsed >= listen_timeout:
+                        break
+
+                # Wait briefly for next ACK, command, disconnect, or stop
+                wakeup_event.clear()
+                if not ack_queue.empty() or (
+                    command_queue is not None and not command_queue.empty()
+                ):
+                    continue
+                wait_tasks: list[asyncio.Task[Any]] = [
+                    asyncio.create_task(wakeup_event.wait()),
+                    asyncio.create_task(disconnected_event.wait()),
+                ]
+                if stop_event is not None:
+                    wait_tasks.append(asyncio.create_task(stop_event.wait()))
+
+                try:
+                    await asyncio.wait(
+                        wait_tasks, timeout=0.35, return_when=asyncio.FIRST_COMPLETED
+                    )
+                finally:
+                    for t in wait_tasks:
+                        if not t.done():
+                            t.cancel()
+                    await asyncio.gather(*wait_tasks, return_exceptions=True)
+
             return dps
         finally:
+            if connected_notified and on_connected is not None:
+                on_connected(False)
             try:
                 if client.is_connected:
                     await client.stop_notify(TUYA_NOTIFY_CHAR_UUID)
@@ -693,10 +866,24 @@ class ParksideTuyaBleClient:
         self,
         ble_device: BLEDevice,
         ble_device_callback: Callable[[], BLEDevice] | None = None,
+        on_dps: Callable[[dict[int, Any]], None] | None = None,
+        on_connected: Callable[[bool], None] | None = None,
+        keep_alive: Callable[[dict[int, Any]], bool] | None = None,
+        command_queue: asyncio.Queue[tuple[int, bytes, asyncio.Future[None] | None]]
+        | None = None,
+        stop_event: asyncio.Event | None = None,
+        listen_timeout: float = 24.0,
     ) -> dict[int, Any]:
-        """Connect, fetch all reported DPs, and disconnect."""
+        """Connect, fetch all reported DPs (optionally staying live), and disconnect."""
         return await self._run_session(
-            ble_device, ble_device_callback=ble_device_callback
+            ble_device,
+            listen_timeout=listen_timeout,
+            ble_device_callback=ble_device_callback,
+            on_dps=on_dps,
+            on_connected=on_connected,
+            keep_alive=keep_alive,
+            command_queue=command_queue,
+            stop_event=stop_event,
         )
 
     async def write_dp(

@@ -95,8 +95,10 @@
     "step": {
       "init": {
         "title": "Parkside X20V Smart BMS Options",
+        "description": "Choose how Home Assistant connects when a battery wakes up. Note: Tuya BLE batteries only accept 1 active Bluetooth connection at a time — close the Tuya/Parkside app on your phone so Home Assistant can connect.",
         "data": {
-          "poll_interval": "Poll Interval (seconds, 0 = manual Read Now only)"
+          "connection_mode": "Bluetooth Connection Mode",
+          "poll_interval": "Extra Poll Interval (seconds, 0 = disabled)"
         }
       }
     }
