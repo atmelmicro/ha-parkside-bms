@@ -291,7 +291,13 @@ class ParksideTuyaBleClient:
             await client.start_notify(TUYA_NOTIFY_CHAR_UUID, on_notify)
 
             await send_cmd(client, FUN_SENDER_DEVICE_INFO, b"", self._login_key, 0x04)
-            await asyncio.wait_for(got_info.wait(), timeout=6.0)
+            try:
+                await asyncio.wait_for(got_info.wait(), timeout=10.0)
+            except asyncio.TimeoutError as err:
+                raise TimeoutError(
+                    "Timed out waiting for DEVICE_INFO response "
+                    "(check MAC/local_key match, battery awake, and phone disconnected)"
+                ) from err
             assert session_key is not None
 
             pair_data = (
@@ -301,7 +307,12 @@ class ParksideTuyaBleClient:
             )
             pair_data = pair_data.ljust(44, b"\x00")[:44]
             await send_cmd(client, FUN_SENDER_PAIR, pair_data, session_key, 0x05)
-            await asyncio.wait_for(got_pair.wait(), timeout=6.0)
+            try:
+                await asyncio.wait_for(got_pair.wait(), timeout=10.0)
+            except asyncio.TimeoutError as err:
+                raise TimeoutError(
+                    "Timed out waiting for PAIR response (check device_id/uuid)"
+                ) from err
 
             if write_dp is not None:
                 dp_id, dp_type, value = write_dp

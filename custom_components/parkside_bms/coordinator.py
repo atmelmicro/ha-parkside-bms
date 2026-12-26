@@ -82,7 +82,7 @@ class ParksideBmsCoordinator(DataUpdateCoordinator[dict[int, Any]]):
                     )
                     return self.data
                 raise UpdateFailed(
-                    f"Error reading Parkside battery {self.address}: {err}"
+                    f"Error reading Parkside battery {self.address}: {err or type(err).__name__}"
                 ) from err
 
             if not new_dps:
