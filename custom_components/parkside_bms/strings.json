@@ -1,0 +1,31 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Parkside X20V Smart BMS",
+        "description": "Enter the battery's Bluetooth address and Tuya BLE credentials. Set Poll Interval to 0 for on-demand reads via the Read Now button (recommended to minimize standby drain).",
+        "data": {
+          "name": "Name",
+          "address": "Bluetooth MAC Address",
+          "device_id": "Tuya Device ID",
+          "uuid": "Tuya UUID",
+          "local_key": "Tuya Local Key",
+          "poll_interval": "Poll Interval (seconds, 0 = manual only)"
+        }
+      }
+    },
+    "abort": {
+      "already_configured": "This Parkside battery is already configured."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Parkside X20V Smart BMS Options",
+        "data": {
+          "poll_interval": "Poll Interval (seconds, 0 = manual only)"
+        }
+      }
+    }
+  }
+}

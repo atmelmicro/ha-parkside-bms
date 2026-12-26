@@ -1,0 +1,15 @@
+{
+  "domain": "parkside_bms",
+  "name": "Parkside X20V Smart BMS",
+  "codeowners": ["@atmelmicro"],
+  "config_flow": true,
+  "dependencies": ["bluetooth_adapters"],
+  "documentation": "https://github.com/atmelmicro/ha-parkside-bms",
+  "iot_class": "local_polling",
+  "requirements": [
+    "bleak>=0.21.0",
+    "bleak-retry-connector>=3.4.0",
+    "cryptography>=41.0.0"
+  ],
+  "version": "1.0.0"
+}
