@@ -2,17 +2,25 @@
 from __future__ import annotations
 
 DOMAIN = "parkside_bms"
+DATA_TUYA_CACHE = f"{DOMAIN}_tuya_cache"
 
 CONF_ADDRESS = "address"
 CONF_DEVICE_ID = "device_id"
 CONF_UUID = "uuid"
 CONF_LOCAL_KEY = "local_key"
 CONF_POLL_INTERVAL = "poll_interval"
+CONF_PRODUCT_ID = "product_id"
+CONF_USER_CODE = "user_code"
 
 DEFAULT_POLL_INTERVAL = 0  # 0 = on-demand via button / service only (lowest standby drain)
 
-# Tuya BLE GATT UUIDs
+# Tuya Device Sharing QR Login constants (same public client as HA Core Tuya integration)
+TUYA_CLIENT_ID = "HA_3y9q4ak7g4ephrvke"
+TUYA_SCHEMA = "haauthorize"
+
+# Tuya BLE GATT & Advertisement UUIDs
 TUYA_ADV_SERVICE_UUID = "0000a201-0000-1000-8000-00805f9b34fb"
+TUYA_MANUFACTURER_ID = 0x07D0
 TUYA_SERVICE_UUID = "00001910-0000-1000-8000-00805f9b34fb"
 TUYA_NOTIFY_CHAR_UUID = "00002b10-0000-1000-8000-00805f9b34fb"
 TUYA_WRITE_CHAR_UUID = "00002b11-0000-1000-8000-00805f9b34fb"

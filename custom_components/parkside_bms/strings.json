@@ -1,21 +1,94 @@
 {
   "config": {
+    "flow_title": "{name}",
     "step": {
       "user": {
         "title": "Parkside X20V Smart BMS",
-        "description": "Enter the battery's Bluetooth address and Tuya BLE credentials. Set Poll Interval to 0 for on-demand reads via the Read Now button (recommended to minimize standby drain).",
+        "description": "Choose how to pair your Parkside Smart Battery. QR login automatically fetches Tuya BLE keys and matches each battery to its exact Bluetooth MAC address (no manual copying or guessing).",
+        "menu_options": {
+          "tuya_select": "Add another battery from linked Tuya session",
+          "tuya_qr": "Link Tuya / Smart Life account (QR code — recommended)",
+          "manual": "Manual setup (BLE picker or credentials)"
+        }
+      },
+      "tuya_qr": {
+        "title": "Link Tuya / Smart Life Account",
+        "description": "Enter your User Code from the Tuya Smart or Smart Life app (Me → Settings gear → Account and Security → User Code). Credentials are fetched once and all battery communication stays 100% local over Bluetooth.",
+        "data": {
+          "user_code": "Tuya / Smart Life User Code"
+        }
+      },
+      "tuya_scan": {
+        "title": "Scan QR Code",
+        "description": "Open the Tuya Smart or Smart Life app, tap the scan icon (top right of Me tab), scan this QR code, tap Confirm on your phone, then click Submit.",
+        "data": {
+          "qr_code": "Scan in Tuya / Smart Life app"
+        }
+      },
+      "tuya_select": {
+        "title": "Select Parkside Battery",
+        "description": "Each battery is automatically matched to its Bluetooth MAC by decrypting its Tuya BLE advertisement. Press the battery button to wake it before testing, or check 'Skip live BLE test' to add it while asleep (its MAC will auto-bind when it wakes).\n\n{detail}",
+        "data": {
+          "device_id": "Parkside Battery",
+          "name": "Custom Name (optional)",
+          "poll_interval": "Poll Interval (seconds, 0 = manual Read Now only)",
+          "skip_test": "Skip live BLE connection test (save even if asleep)"
+        }
+      },
+      "discovery_confirm": {
+        "title": "Add {name}",
+        "description": "Bluetooth status: **{ble_status}**\n\nPress the button on the battery to verify the BLE handshake now, or check 'Skip live BLE test' to save while asleep.\n\n{detail}",
+        "data": {
+          "name": "Name",
+          "poll_interval": "Poll Interval (seconds, 0 = manual Read Now only)",
+          "skip_test": "Skip live BLE connection test (save even if asleep)"
+        }
+      },
+      "manual": {
+        "title": "Manual Parkside Battery Setup",
+        "description": "Pick a nearby Tuya BLE device or leave MAC set to Auto-detect (matched automatically via Tuya UUID). Set Poll Interval to 0 for on-demand reads via the Read Now button.\n\n{detail}",
         "data": {
           "name": "Name",
           "address": "Bluetooth MAC Address",
           "device_id": "Tuya Device ID",
           "uuid": "Tuya UUID",
           "local_key": "Tuya Local Key",
-          "poll_interval": "Poll Interval (seconds, 0 = manual only)"
+          "poll_interval": "Poll Interval (seconds, 0 = manual Read Now only)",
+          "skip_test": "Skip live BLE connection test (save even if asleep)"
+        }
+      },
+      "reconfigure": {
+        "title": "Reconfigure Parkside Battery",
+        "description": "Live Bluetooth status for this UUID: **{ble_status}**\n\nChoose Auto-detect or pick the matched MAC address, update Tuya keys if the battery was re-paired, and verify the connection.\n\n{detail}",
+        "data": {
+          "name": "Name",
+          "address": "Bluetooth MAC Address",
+          "device_id": "Tuya Device ID",
+          "uuid": "Tuya UUID",
+          "local_key": "Tuya Local Key",
+          "skip_test": "Skip live BLE connection test (save even if asleep)"
         }
       }
     },
+    "error": {
+      "qr_request_failed": "Could not request Tuya QR code (check User Code): {msg} ({code})",
+      "login_error": "QR login not confirmed yet — scan the refreshed QR code and confirm on your phone: {msg} ({code})",
+      "fetch_devices_failed": "Logged in, but failed to fetch devices from Tuya: {msg}",
+      "invalid_mac": "Invalid Bluetooth MAC address format (expected XX:XX:XX:XX:XX:XX).",
+      "invalid_local_key": "Local Key must be at least 6 characters.",
+      "device_asleep": "Battery is not currently advertising (asleep or out of range). Press the battery button and retry, or check 'Skip live BLE test'.",
+      "passive_scanner_only": "Battery was seen only on a passive Bluetooth proxy! Enable 'active: true' under 'bluetooth_proxy:' in ESPHome.",
+      "device_unbound": "Battery is in unbound factory pairing mode. Pair it once in the Tuya / Smart Life app first.",
+      "auth_failed": "Connected over BLE, but authentication failed (wrong Local Key / Device ID / UUID, or battery was re-paired in Tuya app).",
+      "ble_timeout": "Connected over BLE, but battery did not reply in time. Close the Tuya/Parkside app on your phone, press the battery button, and retry.",
+      "cannot_connect": "Could not establish a BLE connection to the battery. Check ESPHome proxy 'active: true', signal strength, and close phone Tuya app."
+    },
     "abort": {
-      "already_configured": "This Parkside battery is already configured."
+      "already_configured": "This Parkside battery is already configured.",
+      "not_supported": "Device is not a recognized Parkside Smart Battery.",
+      "no_tuya_devices": "No Tuya BLE devices with local keys were found in this account.",
+      "all_devices_configured": "All Parkside batteries from your Tuya account are already configured.",
+      "reconfigure_successful": "Battery configuration updated."
     }
   },
   "options": {
@@ -23,7 +96,7 @@
       "init": {
         "title": "Parkside X20V Smart BMS Options",
         "data": {
-          "poll_interval": "Poll Interval (seconds, 0 = manual only)"
+          "poll_interval": "Poll Interval (seconds, 0 = manual Read Now only)"
         }
       }
     }

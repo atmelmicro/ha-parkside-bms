@@ -1,6 +1,12 @@
 {
   "domain": "parkside_bms",
   "name": "Parkside X20V Smart BMS",
+  "bluetooth": [
+    {
+      "connectable": true,
+      "service_data_uuid": "0000a201-0000-1000-8000-00805f9b34fb"
+    }
+  ],
   "codeowners": ["@atmelmicro"],
   "config_flow": true,
   "dependencies": ["bluetooth_adapters"],
@@ -9,7 +15,8 @@
   "requirements": [
     "bleak>=0.21.0",
     "bleak-retry-connector>=3.4.0",
-    "cryptography>=41.0.0"
+    "cryptography>=41.0.0",
+    "tuya-device-sharing-sdk>=0.2.0"
   ],
-  "version": "1.0.0"
+  "version": "1.1.0"
 }
