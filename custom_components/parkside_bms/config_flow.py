@@ -117,7 +117,7 @@ def _describe_ble_status(
         rssi = f"{conn_adv.rssi} dBm" if conn_adv.rssi is not None else "n/a"
         if conn_adv.is_bound is False:
             return (
-                f"Unbound pairing mode: {conn_adv.address} ({rssi})",
+                f"BLE found (pairing mode): {conn_adv.address} ({rssi})",
                 conn_adv,
                 "unbound",
             )
@@ -197,15 +197,11 @@ async def _async_test_ble_handshake(
     ble_device = None
 
     # Prefer exact cryptographic UUID match over user-supplied MAC
+    is_unbound_adv = False
     conn_adv, passive_adv = find_ble_advertisement_for_uuid(hass, uuid)
     if conn_adv is not None:
         resolved_address = conn_adv.address
-        if conn_adv.is_bound is False:
-            return (
-                resolved_address,
-                "device_unbound",
-                f"{conn_adv.address} is in unbound factory pairing mode. Pair it in the Tuya/Smart Life app first.",
-            )
+        is_unbound_adv = conn_adv.is_bound is False
         ble_device = conn_adv.ble_device or bluetooth.async_ble_device_from_address(
             hass, conn_adv.address, connectable=True
         )
@@ -243,18 +239,33 @@ async def _async_test_ble_handshake(
             "wait 2 seconds, and click Submit — or enable 'Skip live BLE test' to save now.",
         )
 
+    unbound_hint = (
+        " (Battery is advertising unbound/pairing flag 0x00 — if you long-pressed the button, "
+        "wait for pairing mode to stop and short-press only, or open/re-pair it once in the Tuya/Smart Life app.)"
+        if is_unbound_adv
+        else ""
+    )
+
     client = ParksideTuyaBleClient(device_id, uuid, local_key)
     try:
         await client.test_connection(ble_device)
     except TuyaBleAuthError as err:
-        return (resolved_address, "auth_failed", str(err))
+        return (resolved_address, "auth_failed", f"{err}{unbound_hint}")
     except TuyaBleTimeoutError as err:
-        return (resolved_address, "ble_timeout", str(err))
+        return (
+            resolved_address,
+            "device_unbound" if is_unbound_adv else "ble_timeout",
+            f"{err}{unbound_hint}",
+        )
     except TuyaBleConnectionError as err:
-        return (resolved_address, "cannot_connect", str(err))
+        return (resolved_address, "cannot_connect", f"{err}{unbound_hint}")
     except Exception as err:  # noqa: BLE001
         _LOGGER.exception("Unexpected error during Parkside BLE connection test")
-        return (resolved_address, "cannot_connect", str(err) or type(err).__name__)
+        return (
+            resolved_address,
+            "cannot_connect",
+            f"{err or type(err).__name__}{unbound_hint}",
+        )
 
     return (ble_device.address.upper(), None, "")
 
@@ -306,10 +317,11 @@ class ParksideBmsConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         self, user_input: dict[str, Any] | None = None
     ) -> FlowResult:
         """Show setup method menu."""
-        menu_options: list[str] = []
+        menu_options: dict[str, str] = {}
         if self._get_unconfigured_cached_devices():
-            menu_options.append("tuya_select")
-        menu_options.extend(["tuya_qr", "manual"])
+            menu_options["tuya_select"] = "Add another battery from linked Tuya session"
+        menu_options["tuya_qr"] = "Link Tuya / Smart Life account (QR code — recommended)"
+        menu_options["manual"] = "Manual setup (BLE picker or credentials)"
         return self.async_show_menu(step_id="user", menu_options=menu_options)
 
     async def _async_request_qr(self, user_code: str) -> tuple[bool, dict[str, Any]]:

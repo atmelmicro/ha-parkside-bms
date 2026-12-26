@@ -78,7 +78,7 @@
       "invalid_local_key": "Local Key must be at least 6 characters.",
       "device_asleep": "Battery is not currently advertising (asleep or out of range). Press the battery button and retry, or check 'Skip live BLE test'.",
       "passive_scanner_only": "Battery was seen only on a passive Bluetooth proxy! Enable 'active: true' under 'bluetooth_proxy:' in ESPHome.",
-      "device_unbound": "Battery is in unbound factory pairing mode. Pair it once in the Tuya / Smart Life app first.",
+      "device_unbound": "Battery is advertising unbound/pairing mode (flag 0x00) and did not accept the local_key handshake. Short-press only to wake (long-press resets BLE pairing), or open/re-pair it once in the Tuya/Smart Life app.",
       "auth_failed": "Connected over BLE, but authentication failed (wrong Local Key / Device ID / UUID, or battery was re-paired in Tuya app).",
       "ble_timeout": "Connected over BLE, but battery did not reply in time. Close the Tuya/Parkside app on your phone, press the battery button, and retry.",
       "cannot_connect": "Could not establish a BLE connection to the battery. Check ESPHome proxy 'active: true', signal strength, and close phone Tuya app."

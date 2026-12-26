@@ -90,11 +90,10 @@ class ParksideBmsCoordinator(DataUpdateCoordinator[dict[int, Any]]):
         if conn_adv is not None:
             self._persist_discovered_address(conn_adv.address)
             if conn_adv.is_bound is False:
-                return (
-                    None,
-                    f"Battery {self.device_name} ({conn_adv.address}) is advertising "
-                    "in unbound factory pairing mode. Pair it in the Tuya/Smart Life "
-                    "app first, then run Reconfigure to refresh its local_key.",
+                _LOGGER.debug(
+                    "Battery %s (%s) advertises unbound flag (0x00); attempting BLE connection anyway",
+                    self.device_name,
+                    conn_adv.address,
                 )
             ble_device = conn_adv.ble_device or bluetooth.async_ble_device_from_address(
                 self.hass, conn_adv.address, connectable=True
